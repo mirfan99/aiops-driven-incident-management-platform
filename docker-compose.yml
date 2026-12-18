@@ -1,0 +1,116 @@
+name: aiops-lite
+services:
+  demo-app:
+    build: ./services/demo-app
+    container_name: aiops-demo-app
+    labels: {aiops.remediable: "true"}
+    environment:
+      CHAOS_TOKEN_FILE: /run/secrets/chaos_token
+      MAX_INFLIGHT: "40"
+    secrets: [chaos_token]
+    ports: ["127.0.0.1:8000:8080"]
+    networks: [backend, edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  aiops-core:
+    build: ./services/core
+    container_name: aiops-core
+    environment:
+      API_TOKEN_FILE: /run/secrets/api_token
+      REMEDIATOR_TOKEN_FILE: /run/secrets/remediator_token
+      PROMETHEUS_URL: http://prometheus:9090
+      INCIDENT_API_URL: http://127.0.0.1:8080
+      REMEDIATOR_URL: http://remediator:8080
+      AUTO_REMEDIATE: "true"
+      PLAYBOOKS: '{"Anomaly:circuit_open":"recover_demo_workload","InstanceDown":"recover_demo_workload","HighErrorRate":"recover_demo_workload","SLOFastBurn":"recover_demo_workload","CircuitBreakerOpen":"recover_demo_workload","Anomaly:p95_latency_seconds":"recover_demo_workload","Anomaly:error_ratio":"recover_demo_workload","Anomaly:request_rate":"recover_demo_workload"}'
+      CYCLE_SECONDS: "15"
+      DB_PATH: /data/incidents.db
+    secrets: [api_token, remediator_token]
+    volumes: [incident-data:/data]
+    ports: ["127.0.0.1:8081:8080"]
+    networks: [backend, edge]
+    depends_on:
+      demo-app: {condition: service_healthy}
+      prometheus: {condition: service_started}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 900m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 15s
+      timeout: 4s
+      retries: 8
+  remediator:
+    build: ./services/remediator
+    container_name: aiops-remediator
+    environment:
+      REMEDIATOR_TOKEN_FILE: /run/secrets/remediator_token
+      CHAOS_TOKEN_FILE: /run/secrets/chaos_token
+      DEMO_APP_URL: http://demo-app:8080
+      COOLDOWN_SECONDS: "60"
+    secrets: [remediator_token, chaos_token]
+    networks: [backend]
+    depends_on: [demo-app]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: aiops-prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes: ["./config/prometheus/prometheus-lite.yml:/etc/prometheus/prometheus.yml:ro", "./config/prometheus/rules/recording.yml:/etc/prometheus/recording.yml:ro", prometheus-data:/prometheus]
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [backend, edge]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: aiops-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    secrets: [grafana_admin]
+    volumes: [grafana-data:/var/lib/grafana, ./config/grafana/provisioning:/etc/grafana/provisioning:ro, ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro]
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [backend, edge]
+    depends_on: [prometheus]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+  loki:
+    image: grafana/loki:3.2.0
+    container_name: aiops-loki
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes: ["./config/loki/loki.yml:/etc/loki/loki.yml:ro", loki-data:/loki]
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+networks:
+  backend: {internal: true}
+  edge: {}
+volumes:
+  incident-data: {}
+  prometheus-data: {}
+  grafana-data: {}
+  loki-data: {}
+secrets:
+  api_token: {file: ./secrets/api_token}
+  remediator_token: {file: ./secrets/remediator_token}
+  chaos_token: {file: ./secrets/chaos_token}
+  grafana_admin: {file: ./secrets/grafana_admin}

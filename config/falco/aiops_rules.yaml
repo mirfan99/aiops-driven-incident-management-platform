@@ -1,0 +1,31 @@
+# Real-time runtime security for the AIOps containers (slide 14). Loaded on top of Falco's default rules.
+- macro: aiops_container
+  condition: (container.name startswith aiops-)
+
+- rule: Shell spawned in AIOps container
+  desc: Interactive shell started inside a platform container (possible intrusion)
+  condition: evt.type in (execve, execveat) and evt.dir=< and aiops_container and proc.name in (sh, bash, ash, dash)
+  output: "Shell in AIOps container (user=%user.name container=%container.name cmd=%proc.cmdline parent=%proc.pname)"
+  priority: CRITICAL
+  tags: [aiops, shell]
+
+- rule: Write to application directory
+  desc: Application code or config modified at runtime
+  condition: open_write and aiops_container and (fd.name startswith /app or fd.name startswith /etc) and not proc.name in (uvicorn)
+  output: "Write under /app or /etc in AIOps container (file=%fd.name proc=%proc.cmdline container=%container.name)"
+  priority: ERROR
+  tags: [aiops, tamper]
+
+- rule: Secret file read by unexpected process
+  desc: Credentials in /run/secrets read by something other than the service runtime
+  condition: open_read and aiops_container and fd.name startswith /run/secrets and not proc.name in (python, python3, uvicorn, alertmanager)
+  output: "Secret read by unexpected process (file=%fd.name proc=%proc.cmdline container=%container.name)"
+  priority: CRITICAL
+  tags: [aiops, secrets]
+
+- rule: Unexpected outbound connection from AIOps container
+  desc: Egress to a public address from a container that only talks to internal services
+  condition: evt.type=connect and evt.dir=< and aiops_container and fd.typechar=4 and not container.name in (aiops-incident-api) and not fd.snet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
+  output: "Unexpected egress (dest=%fd.sip:%fd.sport proc=%proc.name container=%container.name)"
+  priority: WARNING
+  tags: [aiops, network]

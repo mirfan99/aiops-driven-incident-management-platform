@@ -1,0 +1,15 @@
+groups:
+  - name: aiops-sli-slo            # SLI/SLO (slide 11)
+    rules:
+      - {record: aiops:demo:request_rate, expr: 'sum(rate(demo_http_requests_total[1m]))'}
+      - {record: aiops:demo:error_ratio:rate1m, expr: 'sum(rate(demo_http_requests_total{status=~"5.."}[1m])) / clamp_min(sum(rate(demo_http_requests_total[1m])), 1e-9)'}
+      - {record: aiops:demo:error_ratio:rate5m, expr: 'sum(rate(demo_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(demo_http_requests_total[5m])), 1e-9)'}
+      - {record: aiops:demo:error_ratio:rate1h, expr: 'sum(rate(demo_http_requests_total{status=~"5.."}[1h])) / clamp_min(sum(rate(demo_http_requests_total[1h])), 1e-9)'}
+      - {record: aiops:demo:p95_latency_seconds, expr: 'histogram_quantile(0.95, sum by (le)(rate(demo_http_request_duration_seconds_bucket[1m])))'}
+  - name: aiops-cost               # cost management (slide 13) - illustrative on-demand unit prices
+    rules:
+      - record: aiops:container_cost_usd_per_hour
+        expr: |
+          sum by (name)(rate(container_cpu_usage_seconds_total{name=~"aiops-.+"}[5m])) * 0.0316
+          + sum by (name)(container_memory_working_set_bytes{name=~"aiops-.+"}) / 1073741824 * 0.0042
+      - {record: aiops:cost_usd_per_hour:total, expr: 'sum(aiops:container_cost_usd_per_hour)'}

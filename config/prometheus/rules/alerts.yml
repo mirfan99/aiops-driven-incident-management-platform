@@ -1,0 +1,38 @@
+groups:
+  - name: aiops-alerts
+    rules:
+      - alert: InstanceDown
+        expr: up{job=~"demo-app|incident-api|analytics|remediator"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.service }} is down"}
+      - alert: HighErrorRate
+        expr: aiops:demo:error_ratio:rate1m > 0.05 and aiops:demo:request_rate > 0.2
+        for: 20s
+        labels: {severity: high, service: demo-app}
+        annotations: {summary: "demo-app 5xx ratio above 5%"}
+      - alert: SLOFastBurn            # 99.9% SLO, multiwindow burn-rate 14.4x
+        expr: aiops:demo:error_ratio:rate5m > 0.0144 and aiops:demo:error_ratio:rate1h > 0.0144
+        for: 1m
+        labels: {severity: critical, service: demo-app}
+        annotations: {summary: "Error budget burning at >14.4x"}
+      - alert: CircuitBreakerOpen
+        expr: demo_circuit_state{dependency="inventory"} == 2
+        for: 10s
+        labels: {severity: high, service: inventory}
+        annotations: {summary: "inventory dependency circuit breaker is open"}
+      - alert: SyntheticProbeFailed
+        expr: probe_success == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "Synthetic probe failing for {{ $labels.instance }}"}
+      - alert: CapacityForecastBreach
+        expr: aiops_forecast_time_to_threshold_seconds < 3600
+        for: 5m
+        labels: {severity: medium, service: capacity}
+        annotations: {summary: "{{ $labels.metric }} forecast to hit its limit within 1h"}
+      - alert: CostSpike
+        expr: aiops:cost_usd_per_hour:total > 2 * avg_over_time(aiops:cost_usd_per_hour:total[1h] offset 10m)
+        for: 5m
+        labels: {severity: low, service: cost}
+        annotations: {summary: "Container spend doubled vs. the previous hour"}

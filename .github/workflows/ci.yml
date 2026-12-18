@@ -1,0 +1,21 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  build-scan:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, security-events: write}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install bandit && bandit -r services -ll        # SAST
+      - uses: hadolint/hadolint-action@v3.1.0                              # Dockerfile lint
+        with: {dockerfile: services/incident-api/Dockerfile}
+      - run: ./scripts/gen-secrets.sh && docker compose --profile security --profile chaos --profile loadtest config -q
+      - run: docker compose build
+      - name: Trivy image scan (fail on HIGH/CRITICAL)
+        run: |
+          for img in aiops-demo-app aiops-incident-api aiops-analytics aiops-remediator aiops-chaos; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.0 image \
+              --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed "$img" || exit 1
+          done
+      - name: Performance gate (k6)
+        run: docker compose up -d --wait demo-app && docker compose --profile loadtest run --rm k6

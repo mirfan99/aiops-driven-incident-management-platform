@@ -1,0 +1,47 @@
+# Production-style hardening for the same image (slides 14, 16). Apply into a namespace with Pod Security "restricted".
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: incident-api, labels: {app: incident-api}}
+spec:
+  replicas: 1                      # SQLite store: use Postgres before scaling out
+  selector: {matchLabels: {app: incident-api}}
+  template:
+    metadata: {labels: {app: incident-api}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: incident-api
+          image: registry.example.com/aiops/incident-api:1.0.0     # pin by digest in production
+          ports: [{containerPort: 8080}]
+          env:
+            - {name: API_TOKEN_FILE, value: /run/secrets/api/token}
+            - {name: REMEDIATOR_TOKEN_FILE, value: /run/secrets/remediator/token}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 384Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}
+          livenessProbe:  {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: api-token, mountPath: /run/secrets/api, readOnly: true}
+            - {name: rem-token, mountPath: /run/secrets/remediator, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: incident-api-data}}
+        - {name: tmp, emptyDir: {}}
+        - {name: api-token, secret: {secretName: aiops-api-token}}
+        - {name: rem-token, secret: {secretName: aiops-remediator-token}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: incident-api-ingress}
+spec:
+  podSelector: {matchLabels: {app: incident-api}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: alertmanager}}
+        - podSelector: {matchLabels: {app: analytics}}
+        - podSelector: {matchLabels: {app: falcosidekick}}
+        - podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 8080}]
